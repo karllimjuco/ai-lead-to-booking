@@ -1,4 +1,4 @@
-# ⚡ AI Lead to Booking (Step 1: Intake & Deep-Link Handshake)
+# AI Lead to Booking (Step 1: Intake & Deep-Link Handshake)
 
 An open-source, **$0-budget automated inbound qualification and booking engine** built with self-hosted **n8n**, **Supabase Postgres**, **Cloudflare Tunnels**, **Tally Forms**, and the **Telegram Bot API**.
 
