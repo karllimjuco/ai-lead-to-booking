@@ -1,0 +1,413 @@
+{
+  "name": "01 - Intake and Telegram Start",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "tally-intake",
+        "httpMethod": "POST",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a0000001-0001-4000-8000-000000000001",
+      "name": "Webhook - Tally Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "tally-intake"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Code Node: Normalize Tally Payload\n// Works with both Option A (Tally submission ID) and Option B (custom lookup_key field)\nconst body = $input.first().json.body || $input.first().json;\nconst data = body.data || body;\nconst fields = data.fields || [];\n\nfunction findField(labels) {\n  for (const label of labels) {\n    const found = fields.find(f =>\n      f.label && f.label.toLowerCase().includes(label.toLowerCase())\n    );\n    if (found && found.value != null) return String(found.value);\n  }\n  return null;\n}\n\n// Option A: Tally's own submission / response ID\nlet submissionId = data.responseId || data.submissionId || body.eventId || '';\n\n// Option B: custom hidden field overrides if present\nconst customKey = findField(['lookup_key', 'lookup key', 'code']);\nif (customKey) submissionId = customKey;\n\n// Sanitize for Telegram deep link (a-zA-Z0-9 _ - only, max 64)\nsubmissionId = String(submissionId).replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 64);\nif (!submissionId) throw new Error('No submission ID found in Tally payload');\n\nreturn [{\n  json: {\n    source_submission_id: submissionId,\n    full_name: findField(['name', 'full name']) || 'Unknown',\n    contact_handle: findField(['email', 'phone', 'contact']) || '',\n    service_requested: findField(['service', 'service needed']) || '',\n    client_slug: 'demo-roofing'\n  }\n}];\n"
+      },
+      "id": "a0000001-0002-4000-8000-000000000002",
+      "name": "Code - Normalize Tally Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "tableId": "leads",
+        "options": {}
+      },
+      "id": "a0000001-0003-4000-8000-000000000003",
+      "name": "Supabase - Insert Lead",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        580,
+        0
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "CHANGE_ME",
+          "name": "Supabase"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "a0000001-0004-4000-8000-000000000004",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        840,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ]
+      },
+      "id": "b0000001-0001-4000-8000-000000000001",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        440
+      ],
+      "webhookId": "telegram-trigger",
+      "credentials": {
+        "telegramApi": {
+          "id": "CHANGE_ME",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.message?.text || '' }}",
+                    "rightValue": "/start ",
+                    "operator": {
+                      "type": "string",
+                      "operation": "startsWith"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Start Command"
+            },
+            {
+              "conditions": {
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.callback_query?.id || '' }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "string",
+                      "operation": "isNotEmpty"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Callback Query"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "b0000001-0002-4000-8000-000000000002",
+      "name": "Switch - Route Update",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        300,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Code Node: Parse /start deep-link command\nconst text = $input.first().json.message.text || '';\nconst chatId = $input.first().json.message.chat.id;\nconst firstName = ($input.first().json.message.from || {}).first_name || '';\n\nconst lookupKey = text.replace('/start ', '').trim();\nif (!lookupKey) throw new Error('No lookup key in /start command');\n\nreturn [{\n  json: {\n    lookup_key: lookupKey,\n    chat_id: chatId,\n    first_name: firstName\n  }\n}];\n"
+      },
+      "id": "b0000001-0003-4000-8000-000000000003",
+      "name": "Code - Parse Start Command",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Code Node: Lookup lead, link Telegram chat, get client, build greeting\n// Uses Supabase REST API directly for reliable lookup with retry.\nconst lookupKey = $input.first().json.lookup_key;\nconst chatId   = $input.first().json.chat_id;\nconst firstName = $input.first().json.first_name;\n\nconst SU = process.env.SUPABASE_URL;\nconst SK = process.env.SUPABASE_SERVICE_ROLE_KEY;\nif (!SU || !SK) {\n  throw new Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env');\n}\n\nconst headers = {\n  'apikey': SK,\n  'Authorization': 'Bearer ' + SK,\n  'Content-Type': 'application/json',\n  'Prefer': 'return=representation'\n};\n\nasync function lookupLead() {\n  const url = SU + '/rest/v1/leads?source_submission_id=eq.' +\n    encodeURIComponent(lookupKey) + '&select=*';\n  const res = await fetch(url, { headers });\n  if (!res.ok) throw new Error('Supabase lookup error: ' + res.status);\n  return res.json();\n}\n\nlet leads = await lookupLead();\nif (!leads || leads.length === 0) {\n  // Retry once after 3 s – webhook may arrive before the DB write settles\n  await new Promise(r => setTimeout(r, 3000));\n  leads = await lookupLead();\n}\n\nif (!leads || leads.length === 0) {\n  return [{ json: { found: false, chat_id: chatId, first_name: firstName } }];\n}\n\nconst lead = leads[0];\n\n// Update lead: link Telegram chat, begin qualifying\nawait fetch(SU + '/rest/v1/leads?id=eq.' + lead.id, {\n  method: 'PATCH',\n  headers,\n  body: JSON.stringify({\n    telegram_chat_id: chatId,\n    status: 'qualifying',\n    last_interaction_at: new Date().toISOString()\n  })\n});\n\n// Fetch client row for the greeting\nconst cRes = await fetch(\n  SU + '/rest/v1/clients?slug=eq.' + encodeURIComponent(lead.client_slug) + '&select=*',\n  { headers }\n);\nconst client = (await cRes.json())[0] || {};\n\n// Build greeting (hard-coded template; LLM replaces this in Step 2)\nconst svcLine = lead.service_requested\n  ? 'You mentioned you need help with *' + lead.service_requested + '*.'\n  : 'Let us know how we can help you.';\n\nconst greeting =\n  '\\ud83d\\udc4b Hi ' + (lead.full_name || firstName || 'there') + '!\\n\\n' +\n  'Thanks for reaching out to *' + (client.business_name || 'us') + '*!\\n' +\n  svcLine + '\\n\\n' +\n  'I\\'ll ask you a few quick questions so we can get you the right help. Ready to get started?';\n\nreturn [{\n  json: {\n    found: true,\n    chat_id: chatId,\n    lead_id: lead.id,\n    lead_name: lead.full_name,\n    client_slug: lead.client_slug,\n    client_name: client.business_name,\n    service_requested: lead.service_requested,\n    greeting: greeting\n  }\n}];\n"
+      },
+      "id": "b0000001-0004-4000-8000-000000000004",
+      "name": "Code - Lookup and Link Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-found",
+              "leftValue": "={{ $json.found }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "b0000001-0005-4000-8000-000000000005",
+      "name": "IF - Lead Linked",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1080,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.greeting }}",
+        "additionalFields": {
+          "parseMode": "Markdown"
+        }
+      },
+      "id": "b0000001-0006-4000-8000-000000000006",
+      "name": "Telegram - Send Greeting",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        220
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "CHANGE_ME",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Code Node: Log the assistant greeting into the messages table\nconst data = $('Code - Lookup and Link Lead').first().json;\n\nconst SU = process.env.SUPABASE_URL;\nconst SK = process.env.SUPABASE_SERVICE_ROLE_KEY;\n\nawait fetch(SU + '/rest/v1/messages', {\n  method: 'POST',\n  headers: {\n    'apikey': SK,\n    'Authorization': 'Bearer ' + SK,\n    'Content-Type': 'application/json'\n  },\n  body: JSON.stringify({\n    lead_id: data.lead_id,\n    role: 'assistant',\n    content: data.greeting\n  })\n});\n\nreturn $input.all();\n"
+      },
+      "id": "b0000001-0007-4000-8000-000000000007",
+      "name": "Code - Log Assistant Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "Sorry, I couldn't find your submission. Please fill out the inquiry form first, then come back and tap Start!\n\nIf you already submitted, please wait a moment and try /start again.",
+        "additionalFields": {}
+      },
+      "id": "b0000001-0008-4000-8000-000000000008",
+      "name": "Telegram - Send Not Found",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        500
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "CHANGE_ME",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "b0000001-0009-4000-8000-000000000009",
+      "name": "NoOp - Callback Query (Step 3)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        560,
+        520
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "b0000001-000a-4000-8000-00000000000a",
+      "name": "NoOp - Other Messages (Step 2)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        560,
+        660
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook - Tally Intake": {
+      "main": [
+        [
+          {
+            "node": "Code - Normalize Tally Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Normalize Tally Payload": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Insert Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Insert Lead": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Switch - Route Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch - Route Update": {
+      "main": [
+        [
+          {
+            "node": "Code - Parse Start Command",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "NoOp - Callback Query (Step 3)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "NoOp - Other Messages (Step 2)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Parse Start Command": {
+      "main": [
+        [
+          {
+            "node": "Code - Lookup and Link Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Lookup and Link Lead": {
+      "main": [
+        [
+          {
+            "node": "IF - Lead Linked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Lead Linked": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Send Greeting",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram - Send Not Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - Send Greeting": {
+      "main": [
+        [
+          {
+            "node": "Code - Log Assistant Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

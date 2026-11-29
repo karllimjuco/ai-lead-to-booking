@@ -1,0 +1,10 @@
+# WSL2 Memory Cap
+# -------------------------------------------------------
+# COPY this file to:  C:\Users\<YourUsername>\.wslconfig
+# Then restart WSL:   wsl --shutdown
+# Wait ~10 s, then reopen Docker Desktop.
+# -------------------------------------------------------
+[wsl2]
+memory=3GB
+swap=512MB
+processors=2
