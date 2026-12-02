@@ -142,11 +142,17 @@ In n8n → **Settings → Credentials** → **Add Credential**:
 | **Telegram Trigger** | Assign **Telegram Bot** credential. Confirm updates include `message` and `callback_query`. |
 | **Switch – Route Update** | Rule 0: `$json.message?.text` *starts with* `/start `. Rule 1: `$json.callback_query?.id` *is not empty*. Fallback output enabled. The expression syntax and operator names may differ in your n8n version — rebuild the rules in the UI if import garbles them. |
 | **Code – Parse Start Command** | Review JS. |
-| **Code – Lookup and Link Lead** | Review JS. Confirm `fetch()` works (n8n ≥ 1.30 on Node 18+). If `fetch` is blocked, replace with n8n's built-in HTTP Request node or `$http`. |
-| **IF – Lead Linked** | Condition: `$json.found` equals `true` (boolean). |
-| **Telegram – Send Greeting** | Assign credential. `chatId` = `{{ $json.chat_id }}`, `text` = `{{ $json.greeting }}`, parse mode `Markdown`. |
-| **Code – Log Assistant Message** | Review JS. The `$('Code - Lookup and Link Lead')` reference must match the exact node name. |
-| **Telegram – Send Not Found** | Assign credential. `chatId` = `{{ $json.chat_id }}`. |
+| **Supabase – Get Lead** | Assign the **Supabase** credential. Operation `Get`, table `leads`, filter `source_submission_id` = `{{ $('Code - Parse Start Command').first().json.lookup_key }}`, **Always Output Data** = ON. |
+| **IF – Lead Found** | Condition: `{{ Boolean($json.id) }}` is `true` (boolean). |
+| **Wait – 3s Before Retry** | Resume after time interval: `3` seconds. |
+| **Supabase – Get Lead Retry** | Same settings as **Supabase – Get Lead** (**Always Output Data** = ON). |
+| **IF – Lead Found Retry** | Condition: `{{ Boolean($json.id) }}` is `true` (boolean). |
+| **Supabase – Update Lead** | Assign **Supabase** credential. Operation `Update`, table `leads`, filter `id` equals `{{ $json.id }}`, fields: `telegram_chat_id`, `status` = `qualifying`, `last_interaction_at`. |
+| **Supabase – Get Client** | Assign **Supabase** credential. Operation `Get`, table `clients`, filter `slug` = `{{ $json.client_slug }}`. |
+| **Code – Build Greeting** | Pure JS (no `process.env` or `fetch`). Review template text. |
+| **Telegram – Send Greeting** | Assign credential. `chatId` = `{{ $json.chat_id }}`, `text` = `{{ $json.greeting }}`. |
+| **Supabase – Insert Message** | Assign **Supabase** credential. Operation `Create`, table `messages`, fields: `lead_id`, `role` = `assistant`, `content`. |
+| **Telegram – Send Not Found** | Assign credential. `chatId` = `{{ $('Code - Parse Start Command').first().json.chat_id }}`. |
 | **NoOp** nodes | Placeholders — nothing to configure. |
 
 > [!WARNING]

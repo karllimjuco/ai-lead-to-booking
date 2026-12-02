@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
 generate-workflow.py
-Reads the Code-node JS files and assembles the n8n workflow JSON.
+Reads the Code-node JS files and assembles the n8n workflow JSON
+using native Supabase, Wait, and Telegram nodes (compatible with n8n v2.x sandbox).
 Run:  python scripts/generate-workflow.py
 """
 
-import json, os, pathlib
+import json, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CODE = ROOT / "scripts" / "code-nodes"
@@ -14,14 +15,13 @@ def read_js(name):
     return (CODE / name).read_text(encoding="utf-8")
 
 # ── JavaScript sources ──────────────────────────────────────────
-normalize_tally_js   = read_js("normalize-tally.js")
-parse_start_js       = read_js("parse-start.js")
-lookup_link_lead_js  = read_js("lookup-link-lead.js")
-log_message_js       = read_js("log-message.js")
+normalize_tally_js = read_js("normalize-tally.js")
+parse_start_js     = read_js("parse-start.js")
+build_greeting_js  = read_js("build-greeting.js")
 
 # ── Credential placeholders (user replaces after import) ───────
-SUPA_CRED  = {"supabaseApi":  {"id": "CHANGE_ME", "name": "Supabase"}}
-TGRAM_CRED = {"telegramApi":  {"id": "CHANGE_ME", "name": "Telegram Bot"}}
+SUPA_CRED  = {"supabaseApi": {"id": "CHANGE_ME", "name": "Supabase"}}
+TGRAM_CRED = {"telegramApi": {"id": "CHANGE_ME", "name": "Telegram Bot"}}
 
 # ── Nodes ───────────────────────────────────────────────────────
 nodes = [
@@ -49,18 +49,26 @@ nodes = [
         "name": "Code - Normalize Tally Payload",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
-        "position": [300, 0]
+        "position": [280, 0]
     },
     {
         "parameters": {
             "tableId": "leads",
-            "options": {}
+            "fieldsUi": {
+                "fieldValues": [
+                    {"fieldId": "source_submission_id", "fieldValue": "={{ $json.source_submission_id }}"},
+                    {"fieldId": "full_name", "fieldValue": "={{ $json.full_name }}"},
+                    {"fieldId": "contact_handle", "fieldValue": "={{ $json.contact_handle }}"},
+                    {"fieldId": "service_requested", "fieldValue": "={{ $json.service_requested }}"},
+                    {"fieldId": "client_slug", "fieldValue": "={{ $json.client_slug }}"}
+                ]
+            }
         },
         "id": "a0000001-0003-4000-8000-000000000003",
         "name": "Supabase - Insert Lead",
         "type": "n8n-nodes-base.supabase",
         "typeVersion": 1,
-        "position": [580, 0],
+        "position": [560, 0],
         "credentials": SUPA_CRED,
         "onError": "continueRegularOutput"
     },
@@ -72,13 +80,14 @@ nodes = [
         "name": "Respond to Webhook",
         "type": "n8n-nodes-base.respondToWebhook",
         "typeVersion": 1,
-        "position": [840, 0]
+        "position": [820, 0]
     },
 
     # ===== Branch B: Telegram Trigger =====
     {
         "parameters": {
-            "updates": ["message", "callback_query"]
+            "updates": ["message", "callback_query"],
+            "additionalFields": {}
         },
         "id": "b0000001-0001-4000-8000-000000000001",
         "name": "Telegram Trigger",
@@ -104,7 +113,13 @@ nodes = [
                                     }
                                 }
                             ],
-                            "combinator": "and"
+                            "combinator": "and",
+                            "options": {
+                                "caseSensitive": True,
+                                "leftValue": "",
+                                "typeValidation": "strict",
+                                "version": 1
+                            }
                         },
                         "renameOutput": True,
                         "outputKey": "Start Command"
@@ -117,11 +132,18 @@ nodes = [
                                     "rightValue": "",
                                     "operator": {
                                         "type": "string",
-                                        "operation": "isNotEmpty"
+                                        "operation": "notEmpty",
+                                        "singleValue": True
                                     }
                                 }
                             ],
-                            "combinator": "and"
+                            "combinator": "and",
+                            "options": {
+                                "caseSensitive": True,
+                                "leftValue": "",
+                                "typeValidation": "strict",
+                                "version": 1
+                            }
                         },
                         "renameOutput": True,
                         "outputKey": "Callback Query"
@@ -136,7 +158,7 @@ nodes = [
         "name": "Switch - Route Update",
         "type": "n8n-nodes-base.switch",
         "typeVersion": 3,
-        "position": [300, 440]
+        "position": [280, 440]
     },
 
     # ── /start path ──
@@ -149,18 +171,28 @@ nodes = [
         "name": "Code - Parse Start Command",
         "type": "n8n-nodes-base.code",
         "typeVersion": 2,
-        "position": [560, 320]
+        "position": [540, 280]
     },
     {
         "parameters": {
-            "mode": "runOnceForAllItems",
-            "jsCode": lookup_link_lead_js
+            "operation": "get",
+            "tableId": "leads",
+            "filters": {
+                "conditions": [
+                    {
+                        "keyName": "source_submission_id",
+                        "keyValue": "={{ $('Code - Parse Start Command').first().json.lookup_key }}"
+                    }
+                ]
+            }
         },
         "id": "b0000001-0004-4000-8000-000000000004",
-        "name": "Code - Lookup and Link Lead",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [820, 320]
+        "name": "Supabase - Get Lead",
+        "type": "n8n-nodes-base.supabase",
+        "typeVersion": 1,
+        "alwaysOutputData": True,
+        "position": [780, 280],
+        "credentials": SUPA_CRED
     },
     {
         "parameters": {
@@ -168,12 +200,13 @@ nodes = [
                 "options": {
                     "caseSensitive": True,
                     "leftValue": "",
-                    "typeValidation": "strict"
+                    "typeValidation": "strict",
+                    "version": 1
                 },
                 "conditions": [
                     {
-                        "id": "cond-found",
-                        "leftValue": "={{ $json.found }}",
+                        "id": "cond-lead-id",
+                        "leftValue": "={{ Boolean($json.id) }}",
                         "rightValue": True,
                         "operator": {
                             "type": "boolean",
@@ -182,43 +215,196 @@ nodes = [
                     }
                 ],
                 "combinator": "and"
-            }
+            },
+            "options": {}
         },
         "id": "b0000001-0005-4000-8000-000000000005",
-        "name": "IF - Lead Linked",
+        "name": "IF - Lead Found",
         "type": "n8n-nodes-base.if",
         "typeVersion": 2,
-        "position": [1080, 320]
+        "position": [1020, 280]
+    },
+    {
+        "parameters": {
+            "resume": "timeInterval",
+            "amount": 3,
+            "unit": "seconds"
+        },
+        "id": "b0000001-000b-4000-8000-00000000000b",
+        "name": "Wait - 3s Before Retry",
+        "type": "n8n-nodes-base.wait",
+        "typeVersion": 1,
+        "position": [1020, 480],
+        "webhookId": "wait-3s-retry"
+    },
+    {
+        "parameters": {
+            "operation": "get",
+            "tableId": "leads",
+            "filters": {
+                "conditions": [
+                    {
+                        "keyName": "source_submission_id",
+                        "keyValue": "={{ $('Code - Parse Start Command').first().json.lookup_key }}"
+                    }
+                ]
+            }
+        },
+        "id": "b0000001-000c-4000-8000-00000000000c",
+        "name": "Supabase - Get Lead Retry",
+        "type": "n8n-nodes-base.supabase",
+        "typeVersion": 1,
+        "alwaysOutputData": True,
+        "position": [1260, 480],
+        "credentials": SUPA_CRED
+    },
+    {
+        "parameters": {
+            "conditions": {
+                "options": {
+                    "caseSensitive": True,
+                    "leftValue": "",
+                    "typeValidation": "strict",
+                    "version": 1
+                },
+                "conditions": [
+                    {
+                        "id": "cond-lead-retry",
+                        "leftValue": "={{ Boolean($json.id) }}",
+                        "rightValue": True,
+                        "operator": {
+                            "type": "boolean",
+                            "operation": "true"
+                        }
+                    }
+                ],
+                "combinator": "and"
+            },
+            "options": {}
+        },
+        "id": "b0000001-000d-4000-8000-00000000000d",
+        "name": "IF - Lead Found Retry",
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2,
+        "position": [1500, 480]
+    },
+    {
+        "parameters": {
+            "operation": "update",
+            "tableId": "leads",
+            "filterType": "manual",
+            "matchType": "allFilters",
+            "filters": {
+                "conditions": [
+                    {
+                        "keyName": "id",
+                        "condition": "eq",
+                        "keyValue": "={{ $json.id }}"
+                    }
+                ]
+            },
+            "dataToSend": "defineBelow",
+            "fieldsUi": {
+                "fieldValues": [
+                    {
+                        "fieldId": "telegram_chat_id",
+                        "fieldValue": "={{ $('Code - Parse Start Command').first().json.chat_id }}"
+                    },
+                    {
+                        "fieldId": "status",
+                        "fieldValue": "qualifying"
+                    },
+                    {
+                        "fieldId": "last_interaction_at",
+                        "fieldValue": "={{ new Date().toISOString() }}"
+                    }
+                ]
+            }
+        },
+        "id": "b0000001-000e-4000-8000-00000000000e",
+        "name": "Supabase - Update Lead",
+        "type": "n8n-nodes-base.supabase",
+        "typeVersion": 1,
+        "position": [1740, 280],
+        "credentials": SUPA_CRED
+    },
+    {
+        "parameters": {
+            "operation": "get",
+            "tableId": "clients",
+            "filters": {
+                "conditions": [
+                    {
+                        "keyName": "slug",
+                        "keyValue": "={{ $json.client_slug }}"
+                    }
+                ]
+            }
+        },
+        "id": "b0000001-000f-4000-8000-00000000000f",
+        "name": "Supabase - Get Client",
+        "type": "n8n-nodes-base.supabase",
+        "typeVersion": 1,
+        "alwaysOutputData": True,
+        "position": [1980, 280],
+        "credentials": SUPA_CRED
+    },
+    {
+        "parameters": {
+            "mode": "runOnceForAllItems",
+            "jsCode": build_greeting_js
+        },
+        "id": "b0000001-0010-4000-8000-000000000010",
+        "name": "Code - Build Greeting",
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [2220, 280]
     },
     {
         "parameters": {
             "chatId": "={{ $json.chat_id }}",
             "text": "={{ $json.greeting }}",
-            "additionalFields": {
-                "parseMode": "Markdown"
-            }
+            "additionalFields": {}
         },
         "id": "b0000001-0006-4000-8000-000000000006",
         "name": "Telegram - Send Greeting",
         "type": "n8n-nodes-base.telegram",
         "typeVersion": 1,
-        "position": [1340, 220],
+        "position": [2460, 280],
         "credentials": TGRAM_CRED
     },
     {
         "parameters": {
-            "mode": "runOnceForAllItems",
-            "jsCode": log_message_js
+            "operation": "create",
+            "tableId": "messages",
+            "dataToSend": "defineBelow",
+            "fieldsUi": {
+                "fieldValues": [
+                    {
+                        "fieldId": "lead_id",
+                        "fieldValue": "={{ $('Code - Build Greeting').first().json.lead_id }}"
+                    },
+                    {
+                        "fieldId": "role",
+                        "fieldValue": "assistant"
+                    },
+                    {
+                        "fieldId": "content",
+                        "fieldValue": "={{ $('Code - Build Greeting').first().json.greeting }}"
+                    }
+                ]
+            }
         },
         "id": "b0000001-0007-4000-8000-000000000007",
-        "name": "Code - Log Assistant Message",
-        "type": "n8n-nodes-base.code",
-        "typeVersion": 2,
-        "position": [1600, 220]
+        "name": "Supabase - Insert Message",
+        "type": "n8n-nodes-base.supabase",
+        "typeVersion": 1,
+        "position": [2700, 280],
+        "credentials": SUPA_CRED
     },
     {
         "parameters": {
-            "chatId": "={{ $json.chat_id }}",
+            "chatId": "={{ $('Code - Parse Start Command').first().json.chat_id }}",
             "text": "Sorry, I couldn't find your submission. Please fill out the inquiry form first, then come back and tap Start!\n\nIf you already submitted, please wait a moment and try /start again.",
             "additionalFields": {}
         },
@@ -226,7 +412,7 @@ nodes = [
         "name": "Telegram - Send Not Found",
         "type": "n8n-nodes-base.telegram",
         "typeVersion": 1,
-        "position": [1340, 500],
+        "position": [1740, 520],
         "credentials": TGRAM_CRED
     },
 
@@ -237,7 +423,7 @@ nodes = [
         "name": "NoOp - Callback Query (Step 3)",
         "type": "n8n-nodes-base.noOp",
         "typeVersion": 1,
-        "position": [560, 520]
+        "position": [540, 520]
     },
     {
         "parameters": {},
@@ -245,7 +431,7 @@ nodes = [
         "name": "NoOp - Other Messages (Step 2)",
         "type": "n8n-nodes-base.noOp",
         "typeVersion": 1,
-        "position": [560, 660]
+        "position": [540, 680]
     },
 ]
 
@@ -271,19 +457,40 @@ connections = {
         ]
     },
     "Code - Parse Start Command": {
-        "main": [[{"node": "Code - Lookup and Link Lead", "type": "main", "index": 0}]]
+        "main": [[{"node": "Supabase - Get Lead", "type": "main", "index": 0}]]
     },
-    "Code - Lookup and Link Lead": {
-        "main": [[{"node": "IF - Lead Linked", "type": "main", "index": 0}]]
+    "Supabase - Get Lead": {
+        "main": [[{"node": "IF - Lead Found", "type": "main", "index": 0}]]
     },
-    "IF - Lead Linked": {
+    "IF - Lead Found": {
         "main": [
-            [{"node": "Telegram - Send Greeting", "type": "main", "index": 0}],
+            [{"node": "Supabase - Update Lead", "type": "main", "index": 0}],
+            [{"node": "Wait - 3s Before Retry", "type": "main", "index": 0}],
+        ]
+    },
+    "Wait - 3s Before Retry": {
+        "main": [[{"node": "Supabase - Get Lead Retry", "type": "main", "index": 0}]]
+    },
+    "Supabase - Get Lead Retry": {
+        "main": [[{"node": "IF - Lead Found Retry", "type": "main", "index": 0}]]
+    },
+    "IF - Lead Found Retry": {
+        "main": [
+            [{"node": "Supabase - Update Lead", "type": "main", "index": 0}],
             [{"node": "Telegram - Send Not Found", "type": "main", "index": 0}],
         ]
     },
+    "Supabase - Update Lead": {
+        "main": [[{"node": "Supabase - Get Client", "type": "main", "index": 0}]]
+    },
+    "Supabase - Get Client": {
+        "main": [[{"node": "Code - Build Greeting", "type": "main", "index": 0}]]
+    },
+    "Code - Build Greeting": {
+        "main": [[{"node": "Telegram - Send Greeting", "type": "main", "index": 0}]]
+    },
     "Telegram - Send Greeting": {
-        "main": [[{"node": "Code - Log Assistant Message", "type": "main", "index": 0}]]
+        "main": [[{"node": "Supabase - Insert Message", "type": "main", "index": 0}]]
     },
 }
 
@@ -300,9 +507,6 @@ workflow = {
     "tags": []
 }
 
-# ── Write ───────────────────────────────────────────────────────
-out_dir = ROOT / "workflows"
-out_dir.mkdir(parents=True, exist_ok=True)
-out_path = out_dir / "01-intake-and-start.json"
+out_path = ROOT / "workflows" / "01-intake-and-start.json"
 out_path.write_text(json.dumps(workflow, indent=2, ensure_ascii=False), encoding="utf-8")
 print(f"OK  {out_path}")
